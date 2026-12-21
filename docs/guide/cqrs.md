@@ -119,7 +119,7 @@ async def audit(event: Event) -> None:
     audited.append(type(event).__name__)
 ```
 
-A handler class can also declare what it handles, for type checkers: `CommandHandler[C, R]`, `QueryHandler[Q, R]` and `EventHandler[E]` are the `Handler` protocol with the message bound to a `Command`, a `Query` or an event, and `StreamQueryHandler[Q, T]` is the `StreamHandler` protocol bound to a `StreamQuery`. `CommandHandler[GetUserName, str]` is a type error, since a query isn't a command:
+A handler class can also declare what it handles, for type checkers: `CommandHandler[C, R]`, `QueryHandler[Q, R]` and `EventHandler[E]` are the `Handler` protocol with the message bound to a `Command`, a `Query` or an `Event`, and `StreamQueryHandler[Q, T]` is the `StreamHandler` protocol bound to a `StreamQuery`. `CommandHandler[GetUserName, str]` is a type error, since a query isn't a command, and so is `EventHandler[E]` for an event that doesn't inherit from `Event`:
 
 ```python
 from mediary.cqrs import QueryHandler, query_handler
