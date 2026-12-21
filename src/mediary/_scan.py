@@ -3,7 +3,7 @@
 import importlib
 import logging
 import pkgutil
-from collections.abc import Container, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -12,13 +12,12 @@ from ._markers import Marker, marker_of
 _logger = logging.getLogger("mediary")
 
 
-def discover(
-    roots: Iterable[str | ModuleType], kinds: Container[str]
-) -> tuple[list[object], list[Exception]]:
+def discover(roots: Iterable[str | ModuleType]) -> tuple[list[object], list[Exception]]:
     """Import each root and all its submodules; return what they define, and any import errors.
 
-    What is collected: the module-level classes and functions whose marker kind is in ``kinds``.
-    Each is collected from the module that defines it, so re-exports don't repeat it.
+    What is collected: the module-level messages, handlers and behaviors, which mediary's
+    decorators mark. Each is collected from the module that defines it, so re-exports don't
+    repeat it.
     Modules are visited in a stable order: each root, then its submodules sorted by name.
 
     Folders with Python files but no ``__init__.py`` are logged, not imported: they often hold
@@ -32,10 +31,8 @@ def discover(
         name = root if isinstance(root, str) else root.__name__
         for module in _walk(name, seen, problems):
             for value in vars(module).values():
-                marker = _marker(value)
                 if (
-                    marker is not None
-                    and marker.kind in kinds
+                    _marker(value) is not None
                     and getattr(value, "__module__", None) == module.__name__
                 ):
                     found[value] = None

@@ -171,6 +171,10 @@ Every error mediary raises about messages, handlers and behaviors is a `MediaryE
 ```
 
 ```{eval-rst}
+.. autoexception:: mediary.MissingHandlers
+```
+
+```{eval-rst}
 .. autoexception:: mediary.DuplicateHandler
 ```
 

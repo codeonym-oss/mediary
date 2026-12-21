@@ -14,6 +14,7 @@ from ._errors import (
     HandlerNotFound,
     InvalidHandler,
     MediaryError,
+    MissingHandlers,
     NotAMessage,
     NotANotification,
     RuleViolation,
@@ -38,8 +39,6 @@ from ._streaming import Stream, layer, through
 
 _Req = TypeVar("_Req")
 _R = TypeVar("_R")
-
-_SCANNED_KINDS = frozenset({"handler", "behavior"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +122,7 @@ class Mediator:
         self._subscribers: dict[type, dict[object, Binding]] = {}
         self._audiences: dict[type, tuple[Binding, ...]] = {}
         self._behaviors: dict[tuple[object, bool], BehaviorBinding] = {}
+        self._scanned: dict[type, None] = {}  # messages that need a handler, in scan order
         self._pipelines: dict[type, tuple[BehaviorBinding, ...]] = {}
         self._publish_pipelines: dict[type, _PublishPipeline] = {}
 
@@ -238,22 +238,52 @@ class Mediator:
                 registered (see ``register`` and ``use`` for the reasons).
 
         """
-        found, problems = discover(packages, _SCANNED_KINDS)
+        found, problems = discover(packages)
         staged = _Staged()
         behaviors: list[BehaviorBinding] = []
+        messages: list[type] = []
         for obj in found:
             marker = marker_of(obj)
             try:
                 if marker is not None and marker.kind == "behavior":
                     behaviors.extend(bind_behavior(obj))
-                else:
+                elif marker is not None and marker.kind == "handler":
                     self._stage(bind(obj), staged)
+                elif isinstance(obj, type) and not is_notification(obj):
+                    messages.append(obj)
             except MediaryError as exc:
                 problems.append(exc)
         if problems:
             raise ScanError(problems)
         self._commit(staged)
         self._add_behaviors(behaviors)
+        self._scanned.update(dict.fromkeys(messages))
+
+    def check_handlers(self) -> None:
+        """Check that every scanned message that is sent or streamed has a handler.
+
+        Call it at startup, after every ``scan`` and ``register``, to find a missing handler
+        then rather than when its message is first sent. It covers the requests, stream requests
+        and messages of other kinds, such as commands, that ``scan`` found; not those that are
+        published, which may have no handlers.
+
+        Example:
+            .. code-block:: python
+
+                mediator = Mediator()
+                mediator.scan("app")
+                mediator.check_handlers()
+
+        Raises:
+            MissingHandlers: some have no handler; it names them all.
+
+        """
+        missing = [m for m in self._scanned if not self._has_handler(m)]
+        if missing:
+            raise MissingHandlers(sorted(missing, key=_qualified_name))
+
+    def _has_handler(self, message_type: type) -> bool:
+        return message_type in self._bindings
 
     def registrations(self) -> Registrations:
         """Return what this mediator has registered, with ``register``, ``use`` and ``scan``.

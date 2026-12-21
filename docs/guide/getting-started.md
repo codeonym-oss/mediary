@@ -169,6 +169,35 @@ assert [type(problem).__name__ for problem in problems] == ["DuplicateHandler"]
 
 So wiring mistakes surface when the app starts, not at the first request that hits them.
 
+## Checking that nothing is missing
+
+`scan` can't tell whether a request without a handler is a mistake: you may still scan another package, or register its handler by hand. Once everything is wired, `check_handlers` can. It raises `MissingHandlers`, which names every scanned request that has no handler:
+
+```{code-block} python
+:caption: unfinished/requests.py
+from mediary import Returns, request
+
+
+@request
+class CancelOrder(Returns[None]):
+    pass
+```
+
+```python
+from mediary import MissingHandlers
+from unfinished.requests import CancelOrder
+
+mediator = Mediator()
+mediator.scan("shop", "unfinished")
+try:
+    mediator.check_handlers()
+except MissingHandlers as error:
+    missing = error.message_types
+assert missing == (CancelOrder,)
+```
+
+It covers every kind of message that is sent or streamed, such as commands and stream requests. Notifications are left out, since they may have no handlers. Call it at startup, or in a test.
+
 ## Registering by hand
 
 `register` does what `scan` does, for one handler, and needs no decorator on it. It suits libraries, tests, and apps that prefer explicit wiring:
@@ -201,6 +230,7 @@ Every error mediary raises is a `MediaryError`:
 | Error | Raised when |
 |---|---|
 | `HandlerNotFound` | `send` or `stream` finds no handler for the request's exact type |
+| `MissingHandlers` | `check_handlers` finds scanned requests without a handler; they are in `.message_types` |
 | `DuplicateHandler` | a request would get a second handler |
 | `NotAMessage`, `NotANotification` | a type isn't decorated as the right kind of message |
 | `InvalidHandler`, `InvalidBehavior` | a handler or behavior has the wrong shape |
