@@ -61,8 +61,9 @@ class Concurrent:
     """Run the handlers concurrently, in a task group: all at once, or at most ``limit`` at a time.
 
     Every handler runs to completion even if others fail; failures are then raised together
-    as an ``ExceptionGroup``, in handler order. It runs on asyncio, or on trio and other event
-    loops through AnyIO (``mediary[anyio]``).
+    as an ``ExceptionGroup``, in handler order. It is a ``BaseExceptionGroup`` if one of them is an
+    ``asyncio.CancelledError``, from a handler that awaited a cancelled task. It runs on asyncio,
+    or on trio and other event loops through AnyIO (``mediary[anyio]``).
 
     With a ``limit``, handlers start in order as earlier ones finish: set it when each handler
     holds something scarce, such as a connection from a pool.
@@ -89,4 +90,4 @@ class Concurrent:
         """Run the handlers as tasks and wait for all of them."""
         failures = [error for error in await run_all(calls, self.limit) if error is not None]
         if failures:
-            raise ExceptionGroup(f"{len(failures)} notification handler(s) failed", failures)
+            raise BaseExceptionGroup(f"{len(failures)} notification handler(s) failed", failures)
