@@ -44,6 +44,50 @@ assert sent == ["email: order 42 confirmed", "stats updated"]
 
 Handlers run in order of their fully qualified names, so the order is the same on every run. Publishing a notification that has no handlers does nothing.
 
+## Handling a base class
+
+A handler runs for exactly the type it names. With `subclasses=True`, it also runs for every notification that inherits from it, so one handler can audit or forward them all, including those you add later:
+
+```python
+from dataclasses import dataclass
+
+from mediary import handler, notification
+
+
+class OrderEvent:  # a plain base class: it needs no decorator
+    order_id: int
+
+
+@notification
+@dataclass
+class OrderPaid(OrderEvent):
+    order_id: int
+
+
+@notification
+@dataclass
+class OrderCancelled(OrderEvent):
+    order_id: int
+
+
+history = []
+
+
+@handler(subclasses=True)
+async def record_history(event: OrderEvent) -> None:
+    history.append((type(event).__name__, event.order_id))
+
+
+mediator = Mediator()
+mediator.register(OrderEvent, record_history)  # or scan it
+
+await mediator.publish(OrderPaid(1))
+await mediator.publish(OrderCancelled(2))
+assert history == [("OrderPaid", 1), ("OrderCancelled", 2)]
+```
+
+It takes its place among the notification's other handlers by name, runs through the same publish strategy, and runs once per publish. The base must be a class the notifications inherit from, not a `Protocol`; `object` is a base of them all. Requests and streams have exactly one handler, so a handler of theirs can't take `subclasses=True`.
+
 ## Publish strategies
 
 A **publish strategy** runs a notification's handlers. Two ship with mediary:
