@@ -102,6 +102,54 @@ The provider registers the classes the mediator has when the provider is made. S
 
 Pass `MediaryProvider(mediator, scope=Scope.SESSION)`, say, to provide the scoped mediator and transient classes in another scope.
 
+## Concurrent handlers
+
+With [`Concurrent()`](../guide/notifications.md), the handlers of one event run at the same time, in one scope. dishka locks a scope only when you ask it to: without a lock, two handlers can each get their own instance of a request-scoped dependency whose factory awaits. Pass a `lock_factory` when you open the scope:
+
+<!-- requires: dishka -->
+```python
+import asyncio
+
+from mediary import Concurrent, notification
+
+
+@notification
+class OrderShipped:
+    pass
+
+
+sessions = []
+
+
+async def send_email(event: OrderShipped, session: Session) -> None:
+    sessions.append(session)
+
+
+async def update_stock(event: OrderShipped, session: Session) -> None:
+    sessions.append(session)
+
+
+async def connect() -> Session:
+    await asyncio.sleep(0)  # opening a connection, say
+    return Session()
+
+
+async_provider = Provider()
+async_provider.provide(connect, scope=Scope.REQUEST)
+
+events = Mediator(publish_strategy=Concurrent())
+events.register(OrderShipped, send_email)
+events.register(OrderShipped, update_stock)
+
+container = make_async_container(async_provider, MediaryProvider(events))
+async with container(lock_factory=asyncio.Lock) as request_container:
+    await (await request_container.get(Mediator)).publish(OrderShipped())
+assert sessions[0] is sessions[1]
+await container.close()
+```
+
+The handlers then share the instance, so it must be safe to use from several tasks at once. Many database sessions aren't: for those, keep the default `Sequential()`.
+
 ## Overriding a class
 
 To build a handler your own way, provide its class in a provider listed **after** `MediaryProvider`; dishka uses the last one:
