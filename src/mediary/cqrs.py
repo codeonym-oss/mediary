@@ -207,7 +207,7 @@ def event(cls: _C) -> _C:
 _Command = TypeVar("_Command", bound=Command[Any])
 _Query = TypeVar("_Query", bound=Query[Any])
 _StreamQuery = TypeVar("_StreamQuery", bound=StreamQuery[Any])
-_Event = TypeVar("_Event")
+_Event = TypeVar("_Event", bound=Event)
 
 CommandHandler: TypeAlias = Handler[_Command, _R]
 """The shape of a class handler of a command: ``Handler`` with the message bound to ``Command``.
@@ -228,7 +228,10 @@ StreamQueryHandler: TypeAlias = StreamHandler[_StreamQuery, _R]
 """The shape of a class handler of a stream query: ``StreamHandler`` bound to ``StreamQuery``."""
 
 EventHandler: TypeAlias = Handler[_Event, None]
-"""The shape of a class handler of an event: ``Handler`` of the event, returning None."""
+"""The shape of a class handler of an event: ``Handler`` bound to ``Event``, returning None.
+
+A handler of an event that doesn't subclass ``Event`` can use ``Handler`` itself.
+"""
 
 
 def _named(decorator: _D, name: str, doc: str) -> _D:

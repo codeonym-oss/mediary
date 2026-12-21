@@ -231,8 +231,8 @@ class CountUsersHandler(QueryHandler[CountUsers, int]):
         return 1
 
 
-class RenamedHandler(EventHandler[Renamed]):
-    async def handle(self, request: Renamed) -> None:
+class NameChangedHandler(EventHandler[NameChanged]):
+    async def handle(self, request: NameChanged) -> None:
         pass
 
 
@@ -247,6 +247,22 @@ class CommandAsQuery(QueryHandler[Rename, None]):  # pyright: ignore[reportInval
         pass
 
 
+class CommandAsEvent(EventHandler[Rename]):  # pyright: ignore[reportInvalidTypeForm]
+    async def handle(self, request: Rename) -> None:
+        pass
+
+
+class QueryAsEvent(EventHandler[CountUsers]):  # pyright: ignore[reportInvalidTypeForm]
+    async def handle(self, request: CountUsers) -> None:
+        pass
+
+
+# `Renamed` is an event, but doesn't subclass `Event`.
+class PlainEvent(EventHandler[Renamed]):  # pyright: ignore[reportInvalidTypeForm]
+    async def handle(self, request: Renamed) -> None:
+        pass
+
+
 class WrongResult(QueryHandler[CountUsers, int]):
     async def handle(self, request: CountUsers) -> str:  # pyright: ignore[reportIncompatibleMethodOverride]
         return "one"
@@ -256,7 +272,7 @@ def test_kind_handler_protocols_type_check_the_handler() -> None:
     m = Mediator()
     m.register(Rename, RenameHandler)
     m.register(CountUsers, CountUsersHandler)
-    m.register(Renamed, RenamedHandler)
+    m.register(NameChanged, NameChangedHandler)
     handler_: CommandHandler[Rename, None] = RenameHandler()
     assert handler_ is not None
 
@@ -264,7 +280,7 @@ def test_kind_handler_protocols_type_check_the_handler() -> None:
 def test_kind_decorators_keep_the_decorated_types() -> None:
     assert_type(command_handler(RenameHandler), type[RenameHandler])
     assert_type(query_handler(CountUsers)(CountUsersHandler), type[CountUsersHandler])
-    assert_type(event_handler(lifetime="singleton")(RenamedHandler), type[RenamedHandler])
+    assert_type(event_handler(lifetime="singleton")(NameChangedHandler), type[NameChangedHandler])
     decorated: Callable[[CountUsers], Awaitable[int]] = query_handler(count_users)
     assert decorated is count_users
     assert_type(command_behavior(Passthrough), type[Passthrough])
