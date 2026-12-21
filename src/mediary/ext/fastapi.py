@@ -3,7 +3,8 @@
 ``setup_mediary`` attaches a mediator to the app; endpoints then take ``MediatorDep``, a view of
 it (see ``Mediator.with_resolver``) for the current request or websocket. Handlers and their
 dependencies can ask for that ``Request`` or ``WebSocket``; everything else is resolved by the
-mediator's own resolver, or by a resolver you make for each connection.
+mediator's own resolver, or by a resolver you make for each connection. ``QuerySenderDep``,
+``CommandSenderDep`` and the like give an endpoint no more of the mediator than it needs.
 
 Example:
     .. code-block:: python
@@ -32,11 +33,19 @@ from starlette.websockets import WebSocket
 
 from .._mediator import Mediator
 from .._resolving import Resolver
+from .._senders import Publisher, Sender
+from ..cqrs import CommandSender, EventPublisher, QuerySender, StreamQuerySender
 
 __all__ = [
+    "CommandSenderDep",
     "ConnectionResolver",
+    "EventPublisherDep",
     "MediatorDep",
+    "PublisherDep",
+    "QuerySenderDep",
     "ResolverFactory",
+    "SenderDep",
+    "StreamQuerySenderDep",
     "get_mediator",
     "setup_mediary",
 ]
@@ -94,7 +103,7 @@ def get_mediator(connection: HTTPConnection) -> Mediator:
     """Return the mediator of the connection's app, resolving for this connection.
 
     It is the dependency behind ``MediatorDep``; use it with ``Depends`` to annotate the
-    parameter with another type, such as ``Annotated[Sender, Depends(get_mediator)]``.
+    parameter with another type, such as a protocol of your own.
 
     Raises:
         RuntimeError: ``setup_mediary`` wasn't called for the app.
@@ -108,3 +117,21 @@ def get_mediator(connection: HTTPConnection) -> Mediator:
 
 MediatorDep = Annotated[Mediator, Depends(get_mediator)]
 """An endpoint parameter annotated ``MediatorDep`` gets the app's mediator for the connection."""
+
+SenderDep = Annotated[Sender, Depends(get_mediator)]
+"""Like ``MediatorDep``, typed as a ``Sender``: it only sends requests."""
+
+PublisherDep = Annotated[Publisher, Depends(get_mediator)]
+"""Like ``MediatorDep``, typed as a ``Publisher``: it only publishes notifications."""
+
+CommandSenderDep = Annotated[CommandSender, Depends(get_mediator)]
+"""Like ``MediatorDep``, typed as a ``CommandSender``: it only sends commands."""
+
+QuerySenderDep = Annotated[QuerySender, Depends(get_mediator)]
+"""Like ``MediatorDep``, typed as a ``QuerySender``: it only sends queries."""
+
+StreamQuerySenderDep = Annotated[StreamQuerySender, Depends(get_mediator)]
+"""Like ``MediatorDep``, typed as a ``StreamQuerySender``: it only streams stream queries."""
+
+EventPublisherDep = Annotated[EventPublisher, Depends(get_mediator)]
+"""Like ``MediatorDep``, typed as a ``EventPublisher``: it only publishes events."""
