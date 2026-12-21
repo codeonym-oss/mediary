@@ -101,7 +101,8 @@ def behavior(target: Any = None, /, *, order: int = 0, kinds: Iterable[str] | No
 
     Behaviors with a lower ``order`` run outside those with a higher one; ties are ordered by
     fully qualified name. A class behavior is resolved through the ``Resolver`` for every send.
-    A function behavior's parameters after ``next`` are resolved by their type hints.
+    A function behavior's parameters after ``next`` are resolved by their type hints, except those
+    with a default, which keep it.
 
     Example:
         .. code-block:: python

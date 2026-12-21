@@ -7,6 +7,7 @@ they use AnyIO, which the ``mediary[anyio]`` extra installs.
 import asyncio
 import sys
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any, TypeVar
 
@@ -39,6 +40,21 @@ def _anyio() -> Any:
             name="anyio",
         ) from None
     return anyio
+
+
+def running_loop() -> object:
+    """Return an object that identifies the running event loop."""
+    if _on_asyncio():
+        return asyncio.get_running_loop()
+    _anyio()  # or explain that it is missing
+    from anyio.lowlevel import current_token
+
+    return current_token()
+
+
+def new_lock() -> AbstractAsyncContextManager[object]:
+    """Return a lock for tasks of the running event loop."""
+    return asyncio.Lock() if _on_asyncio() else _anyio().Lock()
 
 
 async def sleep(seconds: float) -> None:

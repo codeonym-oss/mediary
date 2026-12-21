@@ -65,7 +65,7 @@ class Shape:
 
     ``leading`` are the parameters mediary passes positionally (the request, then ``next`` for
     behaviors); ``hints`` their resolved type hints. The rest are dependencies, resolved by
-    type hint on each call.
+    type hint on each call, or left to their default if they have one.
     """
 
     leading: tuple[inspect.Parameter, ...]
@@ -122,6 +122,8 @@ def shape(
     for param in params[len(leading) :]:
         if param.kind in _VARIADIC:
             raise error(source, f"dependencies are resolved one by one, so `{param}` isn't allowed")
+        if param.default is not inspect.Parameter.empty:
+            continue
         if param.name not in hints:
             raise error(
                 source, f"the dependency `{param.name}` needs a type hint so it can be resolved"

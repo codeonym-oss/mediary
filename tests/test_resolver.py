@@ -12,6 +12,7 @@ from mediary import (
     DuplicateHandler,
     InvalidHandler,
     Mediator,
+    Next,
     Returns,
     handler,
     request,
@@ -112,9 +113,12 @@ async def test_concurrent_first_sends_share_one_singleton() -> None:
             instances.append(self)
             return "ok"
 
+    built: list[type] = []
+
     class SlowResolver:
         async def resolve(self, cls: type[T]) -> T:
             await anyio.lowlevel.checkpoint()
+            built.append(cls)
             return cls()
 
     m = Mediator(resolver=SlowResolver())
@@ -123,6 +127,48 @@ async def test_concurrent_first_sends_share_one_singleton() -> None:
         for _ in range(3):
             group.start_soon(m.send, Greet("x"))
     assert len({id(instance) for instance in instances}) == 1
+    assert built == [Slow]
+
+
+async def test_a_singleton_that_failed_to_resolve_is_resolved_again() -> None:
+    @handler(lifetime="singleton")
+    class Late:
+        async def handle(self, request: Greet) -> str:
+            return "ok"
+
+    class FlakyResolver:
+        failures = 1
+
+        async def resolve(self, cls: type[T]) -> T:
+            await anyio.lowlevel.checkpoint()
+            if self.failures:
+                self.failures -= 1
+                raise ConnectionError
+            return cls()
+
+    m = Mediator(resolver=FlakyResolver())
+    m.register(Greet, Late)
+    with pytest.raises(ConnectionError):
+        await m.send(Greet("x"))
+    with anyio.fail_after(5):
+        assert await m.send(Greet("x")) == "ok"
+
+
+async def test_dependencies_with_a_default_keep_it() -> None:
+    async def greet(
+        request: Greet, greeter: Greeter, times: int = 2, clock: Clock | None = None
+    ) -> str:
+        return f"{greeter.greeting} {request.name} " * times + str(clock)
+
+    async def shout(message: Greet, next: Next[str], mark: str = "!") -> str:
+        return await next() + mark
+
+    resolver = RecordingResolver()
+    m = Mediator(resolver=resolver)
+    m.register(Greet, greet)
+    m.use(shout)
+    assert await m.send(Greet("ada")) == "hi ada hi ada None!"
+    assert resolver.resolved == [Greeter]
 
 
 def test_lifetime_must_be_known() -> None:
