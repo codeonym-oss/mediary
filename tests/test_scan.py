@@ -1,5 +1,7 @@
 import importlib
+import logging
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -328,3 +330,67 @@ def test_handler_decorator_returns_the_class() -> None:
 
     assert handler(Bare) is Bare
     assert handler(Ping)(Explicit) is Explicit
+
+
+def test_scan_does_not_run_the_packages_program(make_package: MakePackage) -> None:
+    pkg = make_package({"__main__.py": "raise SystemExit(3)", "requests.py": REQUESTS})
+    Mediator().scan(pkg)
+    assert f"{pkg}.requests" in sys.modules
+    assert f"{pkg}.__main__" not in sys.modules
+
+
+JOB = """
+    from mediary import handler, request
+
+    @request
+    class Job:
+        pass
+
+    @handler
+    async def run(request: Job) -> str:
+        return "ran"
+"""
+
+
+async def test_scan_logs_the_folders_it_skips(
+    make_package: MakePackage, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    pkg = make_package({"jobs/nightly.py": JOB, "templates/page.html": ""})
+    for folder in ("jobs", "templates"):
+        (tmp_path / pkg / folder / "__init__.py").unlink()
+    importlib.invalidate_caches()
+
+    m = Mediator()
+    m.scan(pkg)  # nothing is computed for a logger that is off
+    assert not caplog.records
+
+    caplog.set_level(logging.INFO, logger="mediary")
+    m.scan(pkg)
+    assert [r.getMessage() for r in caplog.records] == [
+        f"scan skipped {pkg}.jobs: its folder has no __init__.py"
+    ]
+    assert not m.registrations().handlers
+
+    caplog.clear()
+    m.scan(pkg, f"{pkg}.jobs")  # naming it scans it
+    assert not caplog.records
+    assert await m.send(module(f"{pkg}.jobs.nightly").Job()) == "ran"
+
+
+def test_scan_ignores_objects_that_cannot_be_inspected(make_package: MakePackage) -> None:
+    pkg = make_package(
+        {
+            "context.py": """
+                class Proxy:
+                    @property
+                    def __dict__(self):
+                        raise RuntimeError("no active context")
+
+                current = Proxy()
+            """,
+            "jobs.py": JOB,
+        }
+    )
+    m = Mediator()
+    m.scan(pkg)
+    assert len(m.registrations().handlers) == 1

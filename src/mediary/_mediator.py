@@ -209,6 +209,10 @@ class Mediator:
         together, and if there is any, nothing from this scan is registered. Scanning a
         package again registers nothing new.
 
+        A package's ``__main__`` module isn't imported, since that would run its program. Nor are
+        subdirectories without an ``__init__.py``: name one, as in ``scan("app", "app.jobs")``, to
+        scan it too. Each one skipped is logged to the ``mediary`` logger, at INFO.
+
         Raises:
             ScanError: a module failed to import, or a handler or behavior couldn't be
                 registered (see ``register`` and ``use`` for the reasons).
