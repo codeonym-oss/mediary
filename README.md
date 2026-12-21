@@ -58,6 +58,7 @@ from shop.orders import PlaceOrder
 
 mediator = Mediator()
 mediator.scan("shop")  # imports shop and its submodules, registers each @handler
+mediator.check_handlers()  # every request has one, or this names those that don't
 
 order_id = await mediator.send(PlaceOrder("book", 2))  # typed as int
 assert order_id == 42
@@ -418,7 +419,7 @@ Most mediator libraries have you register each request with its handler, and eac
 | | Manual registration | mediary |
 |---|---|---|
 | Adding a feature | write the handler, then edit the registry | write the handler |
-| Wiring mistakes | found at the first send | found at startup, all together, by `scan` |
+| Wiring mistakes | found at the first send | found at startup, all together, by `scan` and `check_handlers` |
 | Handler shape | inherit a base class | any class or function, checked structurally |
 | Middleware scope | runs for everything, filters itself | declares what it wraps by type, Protocol or kind |
 

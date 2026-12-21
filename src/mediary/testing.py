@@ -43,7 +43,7 @@ class RecordingMediator(Mediator):
     ``sent``, ``published`` and ``streamed`` list the messages in the order they were sent,
     published or streamed, including those sent by handlers, and including ones that failed.
     A stubbed request type is answered by its stub in place of a handler; behaviors still
-    wrap it.
+    wrap it, and ``check_handlers`` counts it as handled.
     """
 
     def __init__(
@@ -99,6 +99,10 @@ class RecordingMediator(Mediator):
             return result
 
         self._stubs[request_type] = answer
+
+    def _has_handler(self, message_type: type) -> bool:
+        stubbed = message_type in self._stubs or message_type in self._stream_stubs
+        return stubbed or super()._has_handler(message_type)
 
     @overload
     async def send(self, request: Returns[_R], /) -> _R: ...

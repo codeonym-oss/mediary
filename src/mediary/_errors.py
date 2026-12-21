@@ -30,6 +30,18 @@ class HandlerNotFound(MediaryError, LookupError):
         )
 
 
+class MissingHandlers(MediaryError, LookupError):
+    """``Mediator.check_handlers`` found messages without a handler: ``message_types``."""
+
+    def __init__(self, message_types: Sequence[type]) -> None:
+        self.message_types = tuple(message_types)
+        lines = "".join(f"\n  - {_name(message_type)}" for message_type in self.message_types)
+        super().__init__(
+            f"{len(self.message_types)} message(s) have no handler:{lines}\n"
+            "Is each handler decorated with @handler, and in a package that was scanned?"
+        )
+
+
 class DuplicateHandler(MediaryError, ValueError):
     """A second handler was registered for a message type that has exactly one."""
 
