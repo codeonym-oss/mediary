@@ -203,6 +203,35 @@ async def test_use_overrides_the_decorator_and_ignores_repeats() -> None:
     assert await m.send(Ping()) == "pong [first] [second]"
 
 
+async def test_equal_instances_are_separate_behaviors() -> None:
+    @dataclass  # not hashable, since it defines __eq__
+    class Tag:
+        name: str
+
+        async def handle(self, message: object, next: Next[str]) -> str:
+            return f"{await next()} [{self.name}]"
+
+    m = make_mediator()
+    tag = Tag("a")
+    m.use(tag, kinds={"request"})
+    m.use(tag)  # the same instance again changes nothing
+    m.use(Tag("a"), kinds={"notification"})
+    assert [b.kinds for b in m.registrations().behaviors] == [{"request"}, {"notification"}]
+    assert await m.send(Ping()) == "pong [a]"
+
+
+async def test_a_bound_method_is_added_once() -> None:
+    class Tags:
+        async def tag(self, message: object, next: Next[str]) -> str:
+            return f"{await next()} [tagged]"
+
+    tags = Tags()
+    m = make_mediator()
+    m.use(tags.tag)
+    m.use(tags.tag)  # another object, equal to the first
+    assert await m.send(Ping()) == "pong [tagged]"
+
+
 async def test_the_pipeline_is_computed_once_per_request_type() -> None:
     checks: list[type] = []
 

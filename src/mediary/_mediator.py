@@ -107,7 +107,9 @@ class Mediator:
         publish_strategy: PublishStrategy | None = None,
     ) -> None:
         self._resolver: Resolver = resolver if resolver is not None else DefaultResolver()
-        self._strategy: PublishStrategy = publish_strategy or Sequential()
+        self._strategy: PublishStrategy = (
+            publish_strategy if publish_strategy is not None else Sequential()
+        )
         self._bindings: dict[type, Binding] = {}
         self._subscribers: dict[type, dict[object, Binding]] = {}
         self._behaviors: dict[tuple[object, bool], BehaviorBinding] = {}
@@ -187,7 +189,8 @@ class Mediator:
         ``behavior`` is a behavior class (resolved for every call), a configured instance (used
         as it is, e.g. ``RetryBehavior(max_retries=5)``) or an async function. ``order`` and
         ``kinds`` override those given to its ``@behavior(...)``, if any (see ``@behavior`` for what
-        they mean). Adding a behavior that is already present changes nothing.
+        they mean). Adding a behavior that is already present changes nothing; two instances are
+        two behaviors, even if they are equal.
 
         Example:
             .. code-block:: python
@@ -302,7 +305,7 @@ class Mediator:
 
     def _add_behaviors(self, behaviors: Iterable[BehaviorBinding]) -> None:
         for binding in behaviors:
-            self._behaviors.setdefault((binding.source, binding.streams), binding)
+            self._behaviors.setdefault(binding.key, binding)
         self._pipelines.clear()
 
     @overload
@@ -348,7 +351,8 @@ class Mediator:
             )
             for b in subscribers
         ]
-        run = partial((strategy or self._strategy).publish, calls)
+        chosen = strategy if strategy is not None else self._strategy
+        run = partial(chosen.publish, calls)
         await self._through_pipeline(notification, run)
 
     @overload

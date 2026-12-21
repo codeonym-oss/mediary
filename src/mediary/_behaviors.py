@@ -188,6 +188,17 @@ class BehaviorBinding:
     invoke: InvokeBehavior
     streams: bool = False
 
+    @property
+    def key(self) -> tuple[object, bool]:
+        """What makes this binding a repeat of another: the same behavior, wrapping the same way.
+
+        Instances are told apart by identity. They may be unhashable, or equal to another that is
+        added for other kinds.
+        """
+        source = self.source
+        by_value = isinstance(source, type) or inspect.isroutine(source)
+        return (source if by_value else id(source), self.streams)
+
     def wraps(self, request_type: type) -> bool:
         """Whether this behavior belongs in the pipeline of ``request_type``."""
         kind = kind_of(request_type)
