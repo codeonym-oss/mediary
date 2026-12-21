@@ -5,7 +5,7 @@ Handlers need things — a database session, a repository, an HTTP client. media
 ## What gets resolved
 
 - **Handler classes** are resolved, then their `handle` is called. Put dependencies in `__init__`.
-- **Function handlers** get the request first; every parameter after it is resolved by its type hint, on every call.
+- **Function handlers** get the request first; every parameter after it is resolved by its type hint, on every call. A parameter with a default isn't resolved: it keeps its default.
 - **Behaviors** follow the same rules: [class behaviors](behaviors.md) are resolved, and a function behavior's parameters after `next` are.
 
 ```{code-block} python

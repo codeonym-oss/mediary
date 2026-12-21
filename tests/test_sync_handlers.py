@@ -1,11 +1,14 @@
 """Sync handlers: plain `def` handlers, run on a worker thread under asyncio and trio."""
 
 import contextvars
+import functools
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Any
 
 import anyio
+import anyio.lowlevel
 import pytest
 from conftest import MakePackage
 
@@ -247,3 +250,28 @@ def test_behaviors_must_be_async() -> None:
     for behavior in (sync_behavior, SyncBehavior, SyncBehavior()):
         with pytest.raises(InvalidBehavior, match="it is sync, but must be async"):
             Mediator().use(behavior)  # pyright: ignore[reportArgumentType]
+
+
+async def test_an_async_handler_under_a_sync_wrapper_is_awaited() -> None:
+    def logged(fn: Any) -> Any:
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    @logged
+    async def greet_later(request: Greet) -> str:
+        await anyio.lowlevel.checkpoint()
+        return f"later {request.name}"
+
+    class GreetLater:
+        @logged
+        async def handle(self, request: Greet) -> str:
+            await anyio.lowlevel.checkpoint()
+            return f"later {request.name}"
+
+    for wrapped in (greet_later, GreetLater):
+        m = Mediator()
+        m.register(Greet, wrapped)
+        assert await m.send(Greet("ada")) == "later ada"

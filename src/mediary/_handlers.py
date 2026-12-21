@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Protocol, TypeVar, get_args, overload
 
-from ._concurrency import run_sync
+from ._concurrency import new_lock, run_sync, running_loop
 from ._errors import InvalidHandler
 from ._markers import Kind, Lifetime, Marker, mark, marker_of
 from ._resolving import Resolver, Shape, resolve, shape
@@ -103,7 +103,8 @@ def handler(target: Any = None, /, *, lifetime: Lifetime = "transient") -> Any:
 
     A class handler is resolved through the mediator's ``Resolver`` for every send, or only once
     with ``lifetime="singleton"``. A function handler's parameters after the request are resolved
-    through the ``Resolver`` by their type hints on every send. The handler of a stream request is
+    through the ``Resolver`` by their type hints on every send, except those with a default, which
+    keep it. The handler of a stream request is
     an async generator (a function, or a class's ``handle``) that yields its items.
 
     A handler that is a plain ``def`` function, or a class whose ``handle`` is a plain ``def``,
@@ -277,6 +278,20 @@ def _request_hint(source: Any, params: Shape) -> type:
     return hint
 
 
+async def _run_sync(fn: Callable[..., Any], *args: Any) -> Any:
+    """Return ``fn(*args)``, called on a worker thread, awaiting its result if it is a coroutine.
+
+    It is one when a decorator with a plain ``def`` wrapper hides an async handler. The thread
+    returns it in a tuple, since trio rejects threads that return a coroutine.
+    """
+
+    def call() -> tuple[Any]:
+        return (fn(*args),)
+
+    (result,) = await run_sync(call)
+    return await result if inspect.iscoroutine(result) else result
+
+
 def _class_invoker(cls: type, lifetime: Lifetime, streams: bool, sync: bool) -> Invoke:
     if lifetime == "transient":
 
@@ -285,18 +300,24 @@ def _class_invoker(cls: type, lifetime: Lifetime, streams: bool, sync: bool) -> 
 
     else:
         instances: list[Any] = []
+        # A lock belongs to one event loop, but threads may share a mediator, each with its loop.
+        locks: dict[object, Any] = {}
 
         async def instance(resolver: Resolver) -> Any:
             if not instances:
-                resolved = await resolve(resolver, cls)
-                if not instances:  # another send may have resolved it while this one awaited
-                    instances.append(resolved)
+                loop = running_loop()
+                async with locks.setdefault(loop, new_lock()):
+                    if not instances:
+                        resolved = await resolve(resolver, cls)
+                        if not instances:  # another thread may have resolved it meanwhile
+                            instances.append(resolved)
+                locks.pop(loop, None)
             return instances[0]
 
     async def invoke(request: Any, resolver: Resolver) -> Any:
         handle = (await instance(resolver)).handle
         if sync:
-            return await run_sync(handle, request)
+            return await _run_sync(handle, request)
         items = handle(request)
         return items if streams else await items
 
@@ -307,7 +328,7 @@ def _function_invoker(fn: Callable[..., Any], params: Shape, streams: bool, sync
     async def invoke(request: Any, resolver: Resolver) -> Any:
         args, kwargs = await params.dependencies(resolver)
         if sync:
-            return await run_sync(partial(fn, request, *args, **kwargs))
+            return await _run_sync(partial(fn, request, *args, **kwargs))
         items = fn(request, *args, **kwargs)
         return items if streams else await items
 
