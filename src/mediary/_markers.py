@@ -69,7 +69,8 @@ class Marker:
     how long a class handler's instance lives, and ``handles`` the one kind of message a handler
     made by ``handler_for`` may handle (None for any). ``subclasses`` is whether a handler also
     serves the messages that inherit from its own. ``order`` and ``kinds`` are a behavior's
-    place in the pipeline and the request kinds it wraps (None for all).
+    place in the pipeline and the request kinds it wraps (None for all), and ``per_handler`` whether
+    it wraps each handler of a published message rather than the publish as a whole.
     """
 
     kind: str
@@ -79,6 +80,7 @@ class Marker:
     kinds: frozenset[str] | None = None
     handles: str | None = None
     subclasses: bool = False
+    per_handler: bool = False
 
 
 def mark(obj: _T, marker: Marker) -> _T:

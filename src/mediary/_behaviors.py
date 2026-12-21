@@ -84,8 +84,17 @@ def behavior(target: type[_Behaves], /) -> type[_Behaves]: ...
 @overload
 def behavior(target: _Fn, /) -> _Fn: ...
 @overload
-def behavior(*, order: int = 0, kinds: Iterable[str] | None = None) -> Callable[[_Any], _Any]: ...
-def behavior(target: Any = None, /, *, order: int = 0, kinds: Iterable[str] | None = None) -> Any:
+def behavior(
+    *, order: int = 0, kinds: Iterable[str] | None = None, per_handler: bool = False
+) -> Callable[[_Any], _Any]: ...
+def behavior(
+    target: Any = None,
+    /,
+    *,
+    order: int = 0,
+    kinds: Iterable[str] | None = None,
+    per_handler: bool = False,
+) -> Any:
     """Mark a class or async function as a pipeline behavior, so ``Mediator.scan`` adds it.
 
     A behavior wraps the messages its message parameter's hint matches: every message when the
@@ -98,6 +107,11 @@ def behavior(target: Any = None, /, *, order: int = 0, kinds: Iterable[str] | No
     behavior wraps only the messages that are sent or published. A class whose async ``handle``
     wraps those can wrap streams too, with an async generator
     ``handle_stream(self, message, next)``; the two share the class's ``order`` and ``kinds``.
+
+    A behavior wraps the publish of a notification as a whole, around the strategy that runs its
+    handlers. With ``per_handler=True`` it wraps each of the handlers instead, inside the strategy:
+    ``next()`` runs that one handler, so that, for instance, a retry runs only the handler that
+    failed again. A message that is sent or streamed has one handler, so nothing changes for it.
 
     Behaviors with a lower ``order`` run outside those with a higher one; ties are ordered by
     fully qualified name. A class behavior is resolved through the ``Resolver`` for every send.
@@ -118,7 +132,8 @@ def behavior(target: Any = None, /, *, order: int = 0, kinds: Iterable[str] | No
         TypeError: ``kinds`` is a single string rather than a collection of them.
 
     """
-    return _mark_behavior(target, Marker(kind="behavior", order=order, kinds=_kinds(kinds)))
+    marker = Marker(kind="behavior", order=order, kinds=_kinds(kinds), per_handler=per_handler)
+    return _mark_behavior(target, marker)
 
 
 def _mark_behavior(target: Any, marker: Marker) -> Any:
@@ -139,13 +154,14 @@ class BehaviorDecorator(Protocol):
     @overload
     def __call__(self, target: _Fn, /) -> _Fn: ...
     @overload
-    def __call__(self, *, order: int = 0) -> Callable[[_Any], _Any]: ...
+    def __call__(self, *, order: int = 0, per_handler: bool = False) -> Callable[[_Any], _Any]: ...
 
 
 def behavior_for(kind: Kind) -> BehaviorDecorator:
     """Return a decorator like ``@behavior`` for behaviors that wrap only ``kind``'s messages.
 
-    ``@behavior_for(kind)`` is ``@behavior(kinds={kind.name})``, and takes the same ``order``.
+    ``@behavior_for(kind)`` is ``@behavior(kinds={kind.name})``, and takes the same ``order``
+    and ``per_handler``.
 
     Example:
         .. code-block:: python
@@ -157,8 +173,10 @@ def behavior_for(kind: Kind) -> BehaviorDecorator:
 
     """
 
-    def decorate(target: Any = None, /, *, order: int = 0) -> Any:
-        marker = Marker(kind="behavior", order=order, kinds=frozenset({kind.name}))
+    def decorate(target: Any = None, /, *, order: int = 0, per_handler: bool = False) -> Any:
+        marker = Marker(
+            kind="behavior", order=order, kinds=frozenset({kind.name}), per_handler=per_handler
+        )
         return _mark_behavior(target, marker)
 
     return decorate
@@ -179,6 +197,7 @@ class BehaviorBinding:
     """A behavior with its pipeline position, what it wraps, and how to call it.
 
     A behavior that ``streams`` is an async generator: ``invoke`` returns its (unstarted) iterator.
+    One that is ``per_handler`` wraps each handler of a published message, not the publish.
     """
 
     source: Any
@@ -188,6 +207,7 @@ class BehaviorBinding:
     kinds: frozenset[str] | None
     invoke: InvokeBehavior
     streams: bool = False
+    per_handler: bool = False
 
     @property
     def key(self) -> tuple[object, bool]:
@@ -216,9 +236,13 @@ _LEADING = ("message", "next")
 
 
 def bind_behavior(
-    source: Any, *, order: int | None = None, kinds: Iterable[str] | None = None
+    source: Any,
+    *,
+    order: int | None = None,
+    kinds: Iterable[str] | None = None,
+    per_handler: bool | None = None,
 ) -> list[BehaviorBinding]:
-    """Bind a behavior class, function or instance; ``order`` and ``kinds`` override the decorator.
+    """Bind a behavior class, function or instance; the options override those of its decorator.
 
     A class is resolved through the ``Resolver`` on every call; an instance is used as it is.
     There is one binding, or two for a class with both ``handle`` and ``handle_stream``.
@@ -232,6 +256,8 @@ def bind_behavior(
     """
     marker = marker_of(source)
     order = order if order is not None else marker.order if marker is not None else 0
+    if per_handler is None:
+        per_handler = marker is not None and marker.per_handler
     names = _kinds(kinds) if kinds is not None else marker.kinds if marker else None
     unknown = sorted(name for name in names or () if kind_named(name) is None)
     if unknown:
@@ -247,7 +273,7 @@ def bind_behavior(
         params = shape(source, function, leading=_LEADING, method=False, error=InvalidBehavior)
         streams = inspect.isasyncgenfunction(function)
         invoke = _function_invoker(function, params, streams)
-        return [_binding(source, source, order, names, params, invoke, streams)]
+        return [_binding(source, source, order, names, params, invoke, streams, per_handler)]
     cls = source if isinstance(source, type) else type(source)
     handle = require_async(
         source,
@@ -273,7 +299,7 @@ def bind_behavior(
             if source is cls
             else _instance_invoker(source, name, streams)
         )
-        bindings.append(_binding(source, cls, order, names, params, invoke, streams))
+        bindings.append(_binding(source, cls, order, names, params, invoke, streams, per_handler))
     return bindings
 
 
@@ -285,6 +311,7 @@ def _binding(
     params: Shape,
     invoke: InvokeBehavior,
     streams: bool,
+    per_handler: bool,
 ) -> BehaviorBinding:
     return BehaviorBinding(
         source=source,
@@ -294,6 +321,7 @@ def _binding(
         kinds=kinds,
         invoke=invoke,
         streams=streams,
+        per_handler=per_handler,
     )
 
 

@@ -9,10 +9,12 @@ They are never scanned; add the ones you want, configured, with ``Mediator.use``
     mediator.use(RetryBehavior(max_retries=3), kinds={"request"})
 
 They wrap every message they are added for, so narrow them with ``kinds=`` where it matters:
-retrying is only safe for handlers that can run twice. ``LoggingBehavior`` also wraps stream
-requests; ``RetryBehavior`` and ``TimeoutBehavior`` don't, since a stream that is half consumed
-can't be retried, and how long it takes depends on its consumer. They run on asyncio, or on
-trio and other event loops through AnyIO (``mediary[anyio]``).
+retrying is only safe for handlers that can run twice. For notifications, ``per_handler=True``
+makes them retry or time out each handler on its own, rather than the publish as a whole.
+``LoggingBehavior`` also wraps stream requests; ``RetryBehavior`` and ``TimeoutBehavior`` don't,
+since a stream that is half consumed can't be retried, and how long it takes depends on its
+consumer. They run on asyncio, or on trio and other event loops through AnyIO
+(``mediary[anyio]``).
 """
 
 import logging

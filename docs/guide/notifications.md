@@ -175,4 +175,39 @@ Strategies are also where to hand notifications to a queue or a background task,
 
 [Behaviors](behaviors.md) wrap a publish as a whole: `next()` runs the strategy over every handler. Use `kinds={"notification"}` for behaviors meant only for notifications, or `kinds={"request"}` to keep one off them.
 
+Wrapping the whole publish isn't always what you want: when one handler fails, a retry would run them all again, even those that succeeded. With `per_handler=True`, a behavior wraps each handler instead, inside the strategy, and `next()` runs that one handler:
+
+```python
+from mediary import TransientError
+from mediary.behaviors import RetryBehavior
+
+attempts = []
+
+
+@notification
+class Refunded:
+    pass
+
+
+async def notify_bank(event: Refunded) -> None:
+    attempts.append("bank")
+
+
+async def notify_shop(event: Refunded) -> None:
+    attempts.append("shop")
+    if attempts.count("shop") < 3:
+        raise TransientError("try again")
+
+
+mediator = Mediator(publish_strategy=Concurrent(limit=1))
+mediator.register(Refunded, notify_bank)
+mediator.register(Refunded, notify_shop)
+mediator.use(RetryBehavior(base_delay=0.001), kinds={"notification"}, per_handler=True)
+
+await mediator.publish(Refunded())
+assert attempts == ["bank", "shop", "shop", "shop"]  # only the handler that failed runs again
+```
+
+It works with every strategy, including your own, and `@behavior(per_handler=True)` does the same for a behavior of yours. The behavior sees each handler's own error, before `Concurrent` groups it. If it catches the error, the strategy counts that handler as successful.
+
 In [CQRS](cqrs.md) terms, notifications are **events**: `@event` is a notification kind of its own.
