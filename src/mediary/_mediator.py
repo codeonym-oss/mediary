@@ -22,10 +22,12 @@ from ._errors import (
 from ._handlers import Binding, Handler, StreamHandler, SyncHandler, bind
 from ._markers import (
     HandlerInfo,
+    Kind,
     Lifetime,
     Returns,
     Yields,
     is_notification,
+    kind_named,
     kind_of,
     marker_of,
 )
@@ -45,12 +47,14 @@ class HandlerRegistration:
     """A handler registered with a mediator, and the message type it handles.
 
     ``handler`` is the class or function as it was registered. ``lifetime`` is how long the
-    instance of a class handler lives; a function handler is always ``"transient"``.
+    instance of a class handler lives; a function handler is always ``"transient"``. ``subclasses``
+    is whether it also handles the published messages that inherit from ``message_type``.
     """
 
     message_type: type
     handler: Any
     lifetime: Lifetime = "transient"
+    subclasses: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +116,7 @@ class Mediator:
         )
         self._bindings: dict[type, Binding] = {}
         self._subscribers: dict[type, dict[object, Binding]] = {}
+        self._audiences: dict[type, tuple[Binding, ...]] = {}
         self._behaviors: dict[tuple[object, bool], BehaviorBinding] = {}
         self._pipelines: dict[type, tuple[BehaviorBinding, ...]] = {}
 
@@ -156,8 +161,10 @@ class Mediator:
         notification, which has any number; or a message of another kind, such as a command.
         A stream request's handler is an async generator. A sync handler (a plain ``def``) runs
         on a worker thread. A class handler is resolved for every call, unless it is decorated
-        with ``@handler(lifetime="singleton")``. Registering the same handler for the same type
-        again changes nothing.
+        with ``@handler(lifetime="singleton")``. One decorated with ``@handler(subclasses=True)``
+        also handles the notifications that inherit from ``message_type``, which can then be an
+        undecorated base class. Registering the same handler for the same type again changes
+        nothing.
 
         Raises:
             NotAMessage: ``message_type`` isn't decorated as a kind of message, such as with
@@ -254,7 +261,8 @@ class Mediator:
         behaviors = sorted(self._behaviors.values(), key=lambda b: (b.order, b.name))
         return Registrations(
             tuple(
-                HandlerRegistration(b.request_type, b.source, _lifetime(b.source)) for b in bindings
+                HandlerRegistration(b.request_type, b.source, _lifetime(b.source), b.subclasses)
+                for b in bindings
             ),
             tuple(BehaviorRegistration(b.source, b.order, b.kinds, b.streams) for b in behaviors),
         )
@@ -263,6 +271,11 @@ class Mediator:
         """Add ``binding`` to ``staged``, or raise if it can't be registered."""
         target = binding.request_type
         kind = kind_of(target)
+        if binding.subclasses:
+            _check_serves_subclasses(binding, kind)
+            if kind is None:
+                staged.notifications.append(binding)
+                return
         if kind is None:
             raise NotAMessage(target)
         streamed = kind.dispatch == "stream"
@@ -274,7 +287,7 @@ class Mediator:
                 else f"it is an async generator, but @{kind.name} handlers `return` a result; "
                 "only the handlers of stream requests `yield`",
             )
-        handles = marker.handles if (marker := marker_of(binding.source)) is not None else None
+        handles = _handles(binding)
         if handles is not None and handles != kind.name:
             raise RuleViolation(
                 binding.source,
@@ -302,6 +315,7 @@ class Mediator:
             subscribers.setdefault(binding.source, binding)
             ordered = sorted(subscribers.values(), key=lambda b: _qualified_name(b.source))
             self._subscribers[binding.request_type] = {b.source: b for b in ordered}
+        self._audiences.clear()
 
     def _add_behaviors(self, behaviors: Iterable[BehaviorBinding]) -> None:
         for binding in behaviors:
@@ -339,21 +353,34 @@ class Mediator:
 
         Raises:
             NotANotification: ``type(notification)`` isn't decorated with ``@notification``.
+            RuleViolation: a handler of one of its base classes breaks a rule of its kind.
 
         """
         notification_type = type(notification)
         if not is_notification(notification_type):
             raise NotANotification(notification_type)
-        subscribers = self._subscribers.get(notification_type, {}).values()
         calls = [
             NotificationCall(
                 b.source, notification, partial(b.invoke, notification, self._resolver)
             )
-            for b in subscribers
+            for b in self._audience(notification_type)
         ]
         chosen = strategy if strategy is not None else self._strategy
         run = partial(chosen.publish, calls)
         await self._through_pipeline(notification, run)
+
+    def _audience(self, message_type: type) -> tuple[Binding, ...]:
+        """Return the handlers of a published ``message_type`` and of its bases, ordered by name."""
+        audience = self._audiences.get(message_type)
+        if audience is None:
+            found = dict(self._subscribers.get(message_type, {}))
+            for base in message_type.__mro__[1:]:
+                for source, binding in self._subscribers.get(base, {}).items():
+                    if binding.subclasses and _serves(binding, message_type):
+                        found.setdefault(source, binding)
+            audience = tuple(sorted(found.values(), key=lambda b: _qualified_name(b.source)))
+            self._audiences[message_type] = audience
+        return audience
 
     @overload
     def stream(self, request: Yields[_R], /) -> Stream[_R]: ...
@@ -421,6 +448,45 @@ class Mediator:
             return await behaviors[index].invoke(message, partial(call, index + 1), resolver)
 
         return await call(0)
+
+
+def _check_serves_subclasses(binding: Binding, kind: Kind | None) -> None:
+    """Raise if ``binding``, for a ``kind`` of message or a plain base, can't have many types."""
+    handles = _handles(binding)
+    kind = kind or (kind_named(handles) if handles is not None else None)
+    if binding.streams or (kind is not None and kind.dispatch != "publish"):
+        raise InvalidHandler(
+            binding.source,
+            "only the handlers of notifications can take `subclasses=True`; any other message has "
+            "exactly one handler, for its own type",
+        )
+    if getattr(binding.request_type, "_is_protocol", False):
+        raise InvalidHandler(
+            binding.source,
+            "`subclasses=True` needs a base class that messages inherit from, not a Protocol",
+        )
+
+
+def _serves(binding: Binding, message_type: type) -> bool:
+    """Whether ``binding``, a handler of a base of ``message_type``, handles its kind.
+
+    Raises:
+        RuleViolation: it does, but breaks a rule of that kind.
+
+    """
+    kind = kind_of(message_type)
+    if kind is None or _handles(binding) not in (None, kind.name):
+        return False
+    reason = kind.check(HandlerInfo(message_type, binding.source, binding.returns))
+    if reason is not None:
+        raise RuleViolation(binding.source, kind.name, reason, message_type)
+    return True
+
+
+def _handles(binding: Binding) -> str | None:
+    """Return the name of the one kind ``binding`` may handle, or None for any."""
+    marker = marker_of(binding.source)
+    return marker.handles if marker is not None else None
 
 
 def _qualified_name(obj: object) -> str:

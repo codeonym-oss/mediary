@@ -106,6 +106,19 @@ assert "handles only @command messages" in reason
 
 They are shorthand, not a requirement: a plain `@handler` serves commands, queries and events just as well.
 
+`@event_handler(subclasses=True)` on a handler of `Event` runs for every event that inherits from it (see [handling a base class](notifications.md#handling-a-base-class)):
+
+```python
+from mediary.cqrs import Event, event_handler
+
+audited = []
+
+
+@event_handler(subclasses=True)
+async def audit(event: Event) -> None:
+    audited.append(type(event).__name__)
+```
+
 A handler class can also declare what it handles, for type checkers: `CommandHandler[C, R]`, `QueryHandler[Q, R]` and `EventHandler[E]` are the `Handler` protocol with the message bound to a `Command`, a `Query` or an event, and `StreamQueryHandler[Q, T]` is the `StreamHandler` protocol bound to a `StreamQuery`. `CommandHandler[GetUserName, str]` is a type error, since a query isn't a command:
 
 ```python

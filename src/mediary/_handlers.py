@@ -90,11 +90,17 @@ _Any = TypeVar(
 def handler(target: type[_Handles], /) -> type[_Handles]: ...  # pyright: ignore[reportOverlappingOverload]
 @overload
 def handler(
-    request_type: type[object] | None = None, /, *, lifetime: Lifetime = "transient"
+    request_type: type[object] | None = None,
+    /,
+    *,
+    lifetime: Lifetime = "transient",
+    subclasses: bool = False,
 ) -> Callable[[_Any], _Any]: ...
 @overload
 def handler(target: _Fn, /) -> _Fn: ...
-def handler(target: Any = None, /, *, lifetime: Lifetime = "transient") -> Any:
+def handler(
+    target: Any = None, /, *, lifetime: Lifetime = "transient", subclasses: bool = False
+) -> Any:
     """Mark a class or function as a handler, so ``Mediator.scan`` finds and registers it.
 
     Used bare, the handler serves the request named by the type hint of its request parameter:
@@ -110,6 +116,10 @@ def handler(target: Any = None, /, *, lifetime: Lifetime = "transient") -> Any:
     A handler that is a plain ``def`` function, or a class whose ``handle`` is a plain ``def``,
     runs on a worker thread, so a blocking call in it never blocks the event loop. Its class
     and dependencies are still resolved on the event loop.
+
+    With ``subclasses=True``, a handler of notifications also runs for every published message that
+    inherits from the class it names, which can then be a plain base class, not decorated itself. It
+    runs once per publish, even if it is registered for several of the message's bases.
 
     Example:
         .. code-block:: python
@@ -132,21 +142,31 @@ def handler(target: Any = None, /, *, lifetime: Lifetime = "transient") -> Any:
             async def export_orders(request: ExportOrders) -> AsyncIterator[Order]:
                 yield ...
 
+            @handler(subclasses=True)
+            async def audit(event: DomainEvent) -> None: ...  # runs for every domain event
+
     Raises:
         ValueError: ``lifetime`` is not "transient" or "singleton".
 
     """
-    return _mark_handler(target, lifetime, None)
+    return _mark_handler(target, lifetime, subclasses, None)
 
 
-def _mark_handler(target: Any, lifetime: Lifetime, handles: str | None) -> Any:
+def _mark_handler(target: Any, lifetime: Lifetime, subclasses: bool, handles: str | None) -> Any:
     if lifetime not in _LIFETIMES:
         raise ValueError(f"lifetime must be one of {_LIFETIMES}, not {lifetime!r}")
     if inspect.isfunction(target) or hasattr(target, "handle"):
         return mark(target, Marker(kind="handler", lifetime=lifetime, handles=handles))
 
     def decorate(obj: _Any) -> _Any:
-        return mark(obj, Marker(kind="handler", target=target, lifetime=lifetime, handles=handles))
+        marker = Marker(
+            kind="handler",
+            target=target,
+            lifetime=lifetime,
+            handles=handles,
+            subclasses=subclasses,
+        )
+        return mark(obj, marker)
 
     return decorate
 
@@ -158,7 +178,12 @@ class HandlerDecorator(Protocol):
     def __call__(self, target: type[_Handles], /) -> type[_Handles]: ...  # pyright: ignore[reportOverlappingOverload]
     @overload
     def __call__(
-        self, request_type: type[object] | None = None, /, *, lifetime: Lifetime = "transient"
+        self,
+        request_type: type[object] | None = None,
+        /,
+        *,
+        lifetime: Lifetime = "transient",
+        subclasses: bool = False,
     ) -> Callable[[_Any], _Any]: ...
     @overload
     def __call__(self, target: _Fn, /) -> _Fn: ...
@@ -182,8 +207,10 @@ def handler_for(kind: Kind) -> HandlerDecorator:
 
     """
 
-    def decorate(target: Any = None, /, *, lifetime: Lifetime = "transient") -> Any:
-        return _mark_handler(target, lifetime, kind.name)
+    def decorate(
+        target: Any = None, /, *, lifetime: Lifetime = "transient", subclasses: bool = False
+    ) -> Any:
+        return _mark_handler(target, lifetime, subclasses, kind.name)
 
     return decorate
 
@@ -198,7 +225,8 @@ class Binding:
     ``returns`` is the handler's resolved return hint, or ``inspect.Signature.empty``. A handler
     that ``streams`` is an async generator: ``invoke`` returns its (unstarted) iterator. A sync
     handler, which is neither a coroutine nor an async generator function, runs on a worker
-    thread.
+    thread. One that serves ``subclasses`` also runs for the published messages that inherit from
+    ``request_type``.
     """
 
     request_type: type
@@ -206,6 +234,7 @@ class Binding:
     invoke: Invoke
     returns: Any = inspect.Signature.empty
     streams: bool = False
+    subclasses: bool = False
 
 
 def bind(source: Any, request_type: type | None = None) -> Binding:
@@ -242,7 +271,8 @@ def bind(source: Any, request_type: type | None = None) -> Binding:
     if request_type is None:
         request_type = _request_hint(source, params)
     returns = params.hints.get("return", inspect.Signature.empty)
-    return Binding(request_type, source, invoke, returns, streams)
+    subclasses = marker is not None and marker.subclasses
+    return Binding(request_type, source, invoke, returns, streams, subclasses)
 
 
 def _is_sync(fn: Callable[..., Any]) -> bool:

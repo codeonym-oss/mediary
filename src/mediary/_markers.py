@@ -67,7 +67,8 @@ class Marker:
 
     ``target`` is the request type an ``@handler(SomeRequest)`` names explicitly, ``lifetime``
     how long a class handler's instance lives, and ``handles`` the one kind of message a handler
-    made by ``handler_for`` may handle (None for any). ``order`` and ``kinds`` are a behavior's
+    made by ``handler_for`` may handle (None for any). ``subclasses`` is whether a handler also
+    serves the messages that inherit from its own. ``order`` and ``kinds`` are a behavior's
     place in the pipeline and the request kinds it wraps (None for all).
     """
 
@@ -77,6 +78,7 @@ class Marker:
     order: int = 0
     kinds: frozenset[str] | None = None
     handles: str | None = None
+    subclasses: bool = False
 
 
 def mark(obj: _T, marker: Marker) -> _T:
