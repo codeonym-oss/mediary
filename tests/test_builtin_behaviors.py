@@ -169,6 +169,74 @@ async def test_logging_labels_undecorated_messages() -> None:
     assert seen == ["message"]
 
 
+async def test_logging_survives_a_broken_repr(logs: pytest.LogCaptureFixture) -> None:
+    @request
+    class Broken:
+        def __repr__(self) -> str:
+            raise RuntimeError("detached")
+
+    async def handle(request: Broken) -> str:
+        return "done"
+
+    m = Mediator()
+    m.register(Broken, handle)
+    m.use(logging_behavior(0.0, 0.0))
+    assert await m.send(Broken()) == "done"
+    payload = logs.records[-1].__dict__["mediary_payload"]
+    assert payload.endswith("Broken, whose repr raised RuntimeError>")
+
+
+async def test_logging_skips_the_repr_when_nothing_is_logged() -> None:
+    reprs: list[int] = []
+
+    @request
+    class Big:
+        def __repr__(self) -> str:
+            reprs.append(1)
+            return "Big()"
+
+    async def handle(request: Big) -> str:
+        return "done"
+
+    logger = logging.getLogger("test.mediary.off")
+    logger.setLevel(logging.CRITICAL)
+    m = Mediator()
+    m.register(Big, handle)
+    m.use(LoggingBehavior(logger))
+    assert await m.send(Big()) == "done"
+    assert not reprs
+    logger.setLevel(logging.ERROR)  # a failure could be logged, so its payload is needed
+    await m.send(Big())
+    assert reprs
+
+
+async def test_logging_records_cancelled_messages(logs: pytest.LogCaptureFixture) -> None:
+    Script.delay = 5
+    with anyio.move_on_after(0.01):
+        await mediator_with(logging_behavior(0.0, 2.0)).send(Work())
+    stopped = logs.records[-1]
+    assert stopped.levelno == logging.INFO
+    assert "stopped by Cancelled" in stopped.getMessage()
+    assert stopped.getMessage().endswith("after 2000.0ms")
+    assert stopped.__dict__["mediary_duration_ms"] == 2000.0
+
+
+async def test_logging_records_cancelled_streams(logs: pytest.LogCaptureFixture) -> None:
+    async def stuck(request: Numbers) -> AsyncIterator[int]:
+        yield 0
+        await anyio.sleep(5)
+
+    m = Mediator()
+    m.register(Numbers, stuck)
+    m.use(logging_behavior(0.0, 0.5))
+    with anyio.move_on_after(0.01):
+        async with m.stream(Numbers(2)) as items:
+            async for _ in items:
+                pass
+    assert "stopped by Cancelled" in logs.records[-1].getMessage()
+    assert logs.records[-1].__dict__["mediary_items"] == 1
+
+
 def streaming(*ticks: float, **options: Any) -> Mediator:
     m = Mediator()
     m.register(Numbers, numbers)
@@ -355,6 +423,10 @@ async def test_timeout_lets_fast_messages_and_their_own_timeouts_through() -> No
     with pytest.raises(TimeoutError, match="upstream") as exc:
         await m.send(Work())
     assert not isinstance(exc.value, HandlerTimeout)
+
+
+def test_the_delay_stays_capped_however_many_retries() -> None:
+    assert RetryBehavior(jitter=False, max_delay=10).delay(5000) == 10
 
 
 def test_timeout_must_be_positive() -> None:

@@ -44,7 +44,8 @@ class LoggingBehavior:
     ``mediary_payload`` (its repr, truncated) and, once finished, ``mediary_duration_ms``.
 
     Levels: start is DEBUG, completion ``level`` (INFO), completion slower than ``slow_after``
-    seconds WARNING, and failure ERROR with the traceback. ``clock`` returns seconds; inject one
+    seconds WARNING, and failure ERROR with the traceback. A message that is cancelled is logged at
+    ``level``, as stopped by the error that cancelled it. ``clock`` returns seconds; inject one
     to test timing.
 
     Streams are logged too, from the first item asked for until the stream ends, fails or is
@@ -77,6 +78,9 @@ class LoggingBehavior:
         except Exception:
             self._failed(kind, name, extra, started)
             raise
+        except BaseException as error:
+            self._stopped(kind, name, extra, started, error)
+            raise
         self._completed(kind, name, extra, started, "completed")
         return result
 
@@ -94,6 +98,9 @@ class LoggingBehavior:
             raise
         except Exception:
             self._failed(kind, name, extra, started)
+            raise
+        except BaseException as error:
+            self._stopped(kind, name, extra, started, error)
             raise
         self._completed(kind, name, extra, started, "completed")
 
@@ -116,6 +123,21 @@ class LoggingBehavior:
             "%s %s failed after %.1fms", kind, name, extra["mediary_duration_ms"], extra=extra
         )
 
+    def _stopped(
+        self, kind: str, name: str, extra: dict[str, Any], started: float, error: BaseException
+    ) -> None:
+        duration_ms = extra["mediary_duration_ms"] = self._elapsed_ms(started)
+        reason = type(error).__name__
+        self.logger.log(
+            self.level,
+            "%s %s stopped by %s after %.1fms",
+            kind,
+            name,
+            reason,
+            duration_ms,
+            extra=extra,
+        )
+
     def _completed(
         self, kind: str, name: str, extra: dict[str, Any], started: float, outcome: str
     ) -> None:
@@ -131,7 +153,12 @@ class LoggingBehavior:
         return (self.clock() - started) * 1000
 
     def _summary(self, message: object) -> str:
-        text = repr(message)
+        if not self.logger.isEnabledFor(max(self.level, logging.ERROR)):
+            return ""  # nothing will be logged, so don't pay for the repr
+        try:
+            text = repr(message)
+        except Exception as error:
+            text = f"<{type(message).__qualname__}, whose repr raised {type(error).__name__}>"
         if len(text) <= self.max_payload:
             return text
         return text[: self.max_payload] + "…"
@@ -194,7 +221,8 @@ class RetryBehavior:
 
     def delay(self, retry: int) -> float:
         """Return the seconds to wait before retry number ``retry`` (counting from 0)."""
-        delay = min(self.max_delay, self.base_delay * 2**retry)
+        # Past 2**1000 a float overflows; any delay is long since capped by then.
+        delay = min(self.max_delay, self.base_delay * 2 ** min(retry, 1000))
         return delay * self.random() if self.jitter else delay
 
 
