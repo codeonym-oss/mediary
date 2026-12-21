@@ -174,7 +174,7 @@ mediator.use(TimeoutBehavior(seconds=5), order=-50)  # HandlerTimeout when it's 
 mediator.use(RetryBehavior(max_retries=3), kinds={"request"})  # backoff with jitter
 ```
 
-- **`LoggingBehavior`** logs each message's start (DEBUG), completion (INFO, or WARNING when slower than `slow_after`) and failure (ERROR, with the traceback), with structured `extra` fields: `mediary_kind`, `mediary_type`, `mediary_payload` and `mediary_duration_ms`. It logs streams too, with the number of items yielded as `mediary_items`, and says when one was closed early.
+- **`LoggingBehavior`** logs each message's start (DEBUG), completion (INFO, or WARNING when slower than `slow_after`) and failure (ERROR, with the traceback), with structured `extra` fields: `mediary_kind`, `mediary_type`, `mediary_payload` and `mediary_duration_ms`. It logs streams too, with the number of items yielded as `mediary_items`, and says when one was closed early. A message that is cancelled is logged at INFO, as stopped.
 - **`TimeoutBehavior`** cancels the rest of the pipeline after `seconds`, and raises `HandlerTimeout`.
 - **`RetryBehavior`** runs the rest of the pipeline again on transient errors, with exponential backoff and full jitter.
 
