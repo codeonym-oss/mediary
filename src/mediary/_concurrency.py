@@ -70,10 +70,20 @@ async def run_sync(fn: Callable[..., _T], *args: Any) -> _T:
 
     Cancelling the caller doesn't stop the thread: it is abandoned and runs to completion in the
     background, and its result is dropped.
+
+    A ``StopIteration`` from ``fn`` becomes a ``RuntimeError``, as it does in a coroutine: it can't
+    be set on a future, and on Python 3.11 the caller would wait for it forever.
     """
     if _on_asyncio():
-        return await asyncio.to_thread(fn, *args)
-    return await _anyio().to_thread.run_sync(partial(fn, *args), abandon_on_cancel=True)
+        return await asyncio.to_thread(_call, fn, *args)
+    return await _anyio().to_thread.run_sync(partial(_call, fn, *args), abandon_on_cancel=True)
+
+
+def _call(fn: Callable[..., _T], *args: Any) -> _T:
+    try:
+        return fn(*args)
+    except StopIteration as exc:
+        raise RuntimeError("sync handler raised StopIteration") from exc
 
 
 class Expired(Exception):
@@ -101,19 +111,27 @@ async def within(seconds: float, work: Callable[[], Awaitable[_T]]) -> _T:
 
 async def run_all(
     jobs: Sequence[Callable[[], Awaitable[object]]], limit: int | None = None
-) -> list[Exception | None]:
+) -> list[BaseException | None]:
     """Run ``jobs`` concurrently until all of them finish; return each one's error, or None.
+
+    A job that ends in ``asyncio.CancelledError`` though nothing cancelled its task, such as by
+    awaiting a task that was cancelled, has failed like any other.
 
     At most ``limit`` run at once (all of them when None): that many tasks each take the next
     job, in order, until none is left.
     """
-    errors: list[Exception | None] = [None] * len(jobs)
+    errors: list[BaseException | None] = [None] * len(jobs)
     pending = iter(range(len(jobs)))
 
     async def work() -> None:
         for index in pending:  # shared, so each job runs once, on whichever task is free
             try:
                 await jobs[index]()
+            except asyncio.CancelledError as exc:
+                task = asyncio.current_task()
+                if task is None or task.cancelling():
+                    raise
+                errors[index] = exc
             except Exception as exc:
                 errors[index] = exc
 

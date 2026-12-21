@@ -1,14 +1,24 @@
 """The built-ins that sleep, time out or run tasks, on each event loop: asyncio, and trio."""
 
+import asyncio
 import subprocess
 import sys
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import anyio
 import pytest
 
-from mediary import HandlerTimeout, Mediator, Returns, TransientError, request
+from mediary import (
+    Concurrent,
+    HandlerTimeout,
+    Mediator,
+    Returns,
+    TransientError,
+    notification,
+    request,
+)
 from mediary._concurrency import _on_asyncio  # pyright: ignore[reportPrivateUsage]
 from mediary.behaviors import RetryBehavior, TimeoutBehavior
 
@@ -131,3 +141,67 @@ def test_trio_is_detected_even_inside_asyncio() -> None:
     # collide.
     with ThreadPoolExecutor(1) as thread:
         thread.submit(asyncio.run, on_asyncio()).result()
+
+
+@notification
+class Happened:
+    pass
+
+
+async def cancelled_inside(event: Happened) -> None:
+    """End in `CancelledError` though nobody cancelled this handler."""
+    task = asyncio.ensure_future(asyncio.sleep(1))
+    task.cancel()
+    await task
+
+
+@pytest.mark.parametrize("limit", [None, 1])
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_concurrent_reports_a_handler_that_awaited_a_cancelled_task(
+    limit: int | None,
+) -> None:
+    ran: list[str] = []
+
+    async def later(event: Happened) -> None:
+        ran.append("later")
+        raise ValueError("bad")
+
+    m = Mediator(publish_strategy=Concurrent(limit=limit))
+    m.register(Happened, cancelled_inside)
+    m.register(Happened, later)
+    with pytest.raises(BaseExceptionGroup) as exc:
+        await m.publish(Happened())
+    assert [type(e) for e in exc.value.exceptions] == [asyncio.CancelledError, ValueError]
+    assert ran == ["later"]
+
+
+@pytest.mark.parametrize("limit", [None, 1])
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_cancelling_a_concurrent_publish_cancels_its_handlers(limit: int | None) -> None:
+    ended: list[str] = []
+
+    async def wait(event: Happened) -> None:
+        try:
+            await asyncio.sleep(10)
+        finally:
+            ended.append("cancelled")
+
+    m = Mediator(publish_strategy=Concurrent(limit=limit))
+    m.register(Happened, wait)
+    publishing = asyncio.create_task(m.publish(Happened()))
+    await asyncio.sleep(0.01)
+    publishing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await publishing
+    assert ended == ["cancelled"]
+
+
+async def test_stop_iteration_in_a_sync_handler_propagates() -> None:
+    def exhausted(request: Flaky) -> str:
+        return next(iter(list[str]()))
+
+    m = Mediator()
+    m.register(Flaky, exhausted)
+    with anyio.fail_after(5), pytest.raises(RuntimeError, match="raised StopIteration") as exc:
+        await m.send(Flaky())
+    assert isinstance(exc.value.__cause__, StopIteration)
