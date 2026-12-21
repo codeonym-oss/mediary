@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.5.0](https://github.com/codeonym-oss/mediary/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Features
+
+* add FastAPI dependencies for the narrow senders ([#109](https://github.com/codeonym-oss/mediary/issues/109)) ([7baa7cf](https://github.com/codeonym-oss/mediary/commit/7baa7cf39e1ac0d42cebcca58113c709b0525b85))
+* bind EventHandler to Event; type checkers now reject it for an event that doesn't subclass Event, so add the Event base or declare the handler as `Handler[E, None]`; nothing changes at runtime ([#108](https://github.com/codeonym-oss/mediary/issues/108)) ([d17cb60](https://github.com/codeonym-oss/mediary/commit/d17cb60c1783613b8d3598cc09749d9fae93b48f))
+* check that every request has a handler ([#105](https://github.com/codeonym-oss/mediary/issues/105)) ([ebca3a4](https://github.com/codeonym-oss/mediary/commit/ebca3a405e0493a5be170d47318bbe779040b11e))
+* let a handler serve every subclass of its notification ([#107](https://github.com/codeonym-oss/mediary/issues/107)) ([47724a1](https://github.com/codeonym-oss/mediary/commit/47724a1bd73428ee3a0fba3a557384f5b7c3e9ed))
+* let behaviors wrap each handler of a notification ([#111](https://github.com/codeonym-oss/mediary/issues/111)) ([f2cbab9](https://github.com/codeonym-oss/mediary/commit/f2cbab99fbe00399ec9cd657e809dd064f32cc40))
+
+
+### Bug Fixes
+
+* accept unhashable and equal behavior instances ([#99](https://github.com/codeonym-oss/mediary/issues/99)) ([51ba435](https://github.com/codeonym-oss/mediary/commit/51ba4355175fe2b0706eead93d81af20aec11bb7))
+* build a singleton handler once per event loop, even when its first calls overlap, and await an async handler hidden by a sync wrapper ([#98](https://github.com/codeonym-oss/mediary/issues/98)) ([51f358b](https://github.com/codeonym-oss/mediary/commit/51f358b60f25f0c6fc967849a4cac43f2ff3c3ca))
+* keep LoggingBehavior from failing messages, and cap retry delays ([#101](https://github.com/codeonym-oss/mediary/issues/101)) ([6ee9a0a](https://github.com/codeonym-oss/mediary/commit/6ee9a0a0a64c69b0c5eb9b4733c7a439b61f3559))
+* keep the default of a handler's or behavior's dependency instead of resolving it; code that relied on the resolver to replace a default, such as `db: Database = None`, must drop the default ([#98](https://github.com/codeonym-oss/mediary/issues/98)) ([51f358b](https://github.com/codeonym-oss/mediary/commit/51f358b60f25f0c6fc967849a4cac43f2ff3c3ca))
+* report every error of concurrent and sync handlers ([#102](https://github.com/codeonym-oss/mediary/issues/102)) ([f9b3134](https://github.com/codeonym-oss/mediary/commit/f9b313472bb409edaae55a921d8e861afd671611))
+* scan without running __main__, and log the folders skipped ([#100](https://github.com/codeonym-oss/mediary/issues/100)) ([fe3c20f](https://github.com/codeonym-oss/mediary/commit/fe3c20f393b284ed1a3e2ee9c99fc94dfc79c841))
+
+
+### Documentation
+
+* explain locking a dishka scope for concurrent handlers ([#103](https://github.com/codeonym-oss/mediary/issues/103)) ([a4fc7cc](https://github.com/codeonym-oss/mediary/commit/a4fc7ccefadc05ab1b6518ca7e6945b5d68817a6))
+
+
+### Build
+
+* **deps-dev:** bump ruff from 0.16.8 to 0.16.9 in the dev-tools group ([#72](https://github.com/codeonym-oss/mediary/issues/72)) ([d8fa3d0](https://github.com/codeonym-oss/mediary/commit/d8fa3d07d46420c10a55f1b6c0413d15f42037e1))
+* **deps-dev:** bump the dev-tools group with 3 updates ([#76](https://github.com/codeonym-oss/mediary/issues/76)) ([b3e2fa7](https://github.com/codeonym-oss/mediary/commit/b3e2fa7f18ea426ed1ad1015a538e12f37b7181d))
+* **deps:** bump fastapi from 0.141.1 to 0.142.2 ([#73](https://github.com/codeonym-oss/mediary/issues/73)) ([b5f312a](https://github.com/codeonym-oss/mediary/commit/b5f312a9e3910d123475b0c9a1f72111c76616d8))
+* **deps:** bump opentelemetry-api from 1.45.0 to 1.45.1 ([#77](https://github.com/codeonym-oss/mediary/issues/77)) ([898591f](https://github.com/codeonym-oss/mediary/commit/898591fcb0454d1474286bd19604911a7fe134b2))
+
 ## [0.4.0](https://github.com/codeonym-oss/mediary/compare/v0.3.1...v0.4.0) (2026-09-30)
 
 
