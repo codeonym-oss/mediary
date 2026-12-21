@@ -125,6 +125,13 @@ Sync handlers are registered and scanned like async ones, and behaviors wrap the
 - **A timeout doesn't stop the thread.** When a `TimeoutBehavior` or a cancellation gives up on a sync handler, the caller gets its error at once, and the thread runs on in the background until the handler returns; its result is dropped.
 - **Streams and behaviors stay async.** A stream request's handler must be an async generator, and a behavior an `async def`. A sync one is rejected when it is registered or scanned.
 
+## What scan imports
+
+`scan` imports the package and every module in it, except:
+
+- **`__main__.py`**, since importing it would run the package's program.
+- **Folders without an `__init__.py`**, which often hold scripts, such as migrations. To scan one, add an `__init__.py` or name it: `mediator.scan("shop", "shop.jobs")`. If a handler isn't found, set the `mediary` logger to `INFO`: `scan` logs each folder with Python files that it skips.
+
 ## Scanning finds every mistake at once
 
 Scanning is all or nothing. It reports every problem it finds — a handler without a request hint, two handlers for one request, a module that fails to import — together, in one `ScanError`, and registers nothing:
