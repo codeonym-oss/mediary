@@ -13,6 +13,7 @@ from mediary import (
     Next,
     NotAMessage,
     NotANotification,
+    NotificationCall,
     Sequential,
     handler,
     notification,
@@ -179,6 +180,19 @@ async def test_the_strategy_is_set_per_mediator_and_per_publish() -> None:
     await m.publish(UserRegistered(1))
     await m.publish(UserRegistered(1), strategy=Sequential())
     assert log == ["b", "a", "a", "b"]
+
+
+async def test_a_strategy_that_is_falsy_is_used() -> None:
+    class Queue(list[NotificationCall]):
+        async def publish(self, calls: Sequence[NotificationCall], /) -> None:
+            self.extend(calls)
+
+    log: list[str] = []
+    first, second = Queue(), Queue()
+    m = subscribed(*recording(log, "a"), publish_strategy=first)
+    await m.publish(UserRegistered(1))
+    await m.publish(UserRegistered(1), strategy=second)
+    assert (len(first), len(second), log) == (1, 1, [])
 
 
 async def test_behaviors_can_target_notifications() -> None:
