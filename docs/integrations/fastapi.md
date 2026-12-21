@@ -86,19 +86,49 @@ assert client.post("/restock", json={"item": "book", "quantity": 5}).json() == 5
 
 ## Narrow senders
 
-`MediatorDep` is `Annotated[Mediator, Depends(get_mediator)]`. To give an endpoint a narrower [sender](../guide/cqrs.md#narrow-senders), use `get_mediator` with another type:
+Give an endpoint no more than it needs: a view that takes `QuerySenderDep` can read, but type checkers reject a command sent through it.
 
 <!-- requires: fastapi -->
 ```python
-from typing import Annotated
+from dataclasses import dataclass
 
-from fastapi import Depends
+from mediary.cqrs import Query, query
+from mediary.ext.fastapi import QuerySenderDep
 
-from mediary.cqrs import QuerySender
-from mediary.ext.fastapi import get_mediator
 
-Queries = Annotated[QuerySender, Depends(get_mediator)]
+@query
+@dataclass
+class CountItems(Query[int]):
+    shelf: str
+
+
+async def count_items(query: CountItems) -> int:
+    return 12
+
+
+mediator.register(CountItems, count_items)
+
+
+@app.get("/shelves/{shelf}/count")
+async def count(shelf: str, queries: QuerySenderDep) -> int:
+    return await queries.send(CountItems(shelf))
+
+
+assert client.get("/shelves/a/count").json() == 12
 ```
+
+There is one for each [narrow sender](../guide/cqrs.md#narrow-senders):
+
+| Dependency | Type |
+|---|---|
+| `SenderDep` | `Sender` |
+| `PublisherDep` | `Publisher` |
+| `CommandSenderDep` | `CommandSender` |
+| `QuerySenderDep` | `QuerySender` |
+| `StreamQuerySenderDep` | `StreamQuerySender` |
+| `EventPublisherDep` | `EventPublisher` |
+
+They narrow the type only: each is the same mediator as `MediatorDep`. For a protocol of your own, use `Annotated[YourProtocol, Depends(get_mediator)]`.
 
 ## The current connection
 

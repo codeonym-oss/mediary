@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, assert_type
 
 import pytest
 
@@ -10,9 +10,20 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.requests import HTTPConnection
 
-from mediary import Mediator, Returns, request
-from mediary.cqrs import Query, QuerySender, query
-from mediary.ext.fastapi import ConnectionResolver, MediatorDep, get_mediator, setup_mediary
+from mediary import Mediator, Returns, Stream, request
+from mediary.cqrs import Command, Event, Query, QuerySender, StreamQuery, command, query
+from mediary.ext.fastapi import (
+    CommandSenderDep,
+    ConnectionResolver,
+    EventPublisherDep,
+    MediatorDep,
+    PublisherDep,
+    QuerySenderDep,
+    SenderDep,
+    StreamQuerySenderDep,
+    get_mediator,
+    setup_mediary,
+)
 
 
 @request
@@ -110,6 +121,54 @@ def test_the_resolver_only_supplies_the_connection_it_is_given() -> None:
     assert resolver.resolve(HTTPConnection) is connection
     resolver.resolve(Request)
     assert fallbacks == [Request]
+
+
+@command
+class Rename(Command[None]):
+    pass
+
+
+async def send_only_what_the_dependency_allows(
+    sender: SenderDep,
+    publisher: PublisherDep,
+    commands: CommandSenderDep,
+    queries: QuerySenderDep,
+    stream_queries: StreamQuerySenderDep,
+    events: EventPublisherDep,
+) -> None:
+    # Never run: only the static types are under test.
+    assert_type(await sender.send(WhoAsked()), str)
+    await publisher.publish(Event())
+    assert_type(await commands.send(Rename()), None)
+    assert_type(await queries.send(WhoAsked()), str)
+    assert_type(stream_queries.stream(StreamQuery[int]()), Stream[int])
+    await events.publish(Event())
+    await queries.send(Rename())  # pyright: ignore[reportArgumentType]
+    await commands.send(WhoAsked())  # pyright: ignore[reportArgumentType]
+    await events.publish(Rename())  # pyright: ignore[reportArgumentType]
+
+
+def test_each_narrow_dependency_is_the_connections_mediator() -> None:
+    given: list[object] = []
+    app = app_with(Mediator())
+
+    @app.get("/narrow")
+    async def narrow(
+        sender: SenderDep,
+        publisher: PublisherDep,
+        commands: CommandSenderDep,
+        queries: QuerySenderDep,
+        stream_queries: StreamQuerySenderDep,
+        events: EventPublisherDep,
+        mediator: MediatorDep,
+    ) -> str:
+        given.extend([sender, publisher, commands, queries, stream_queries, events, mediator])
+        return await queries.send(WhoAsked())
+
+    with TestClient(app) as client:
+        assert client.get("/narrow").json() == "hello /narrow"
+    assert isinstance(given[-1], Mediator)
+    assert all(each is given[-1] for each in given)  # FastAPI resolves get_mediator once
 
 
 def test_the_app_must_be_set_up_first() -> None:
