@@ -135,6 +135,8 @@ A common layout, outermost first:
 | 0 | validation, authorization |
 | 10 | transaction |
 
+A [notification](notifications.md#behaviors) can have many handlers. Behaviors wrap its publish as a whole, unless they are added with `per_handler=True`: those wrap each handler, inside all the others, whatever their `order`.
+
 ## Class behaviors and dependencies
 
 A class behavior is resolved through the mediator's [resolver](dependency-injection.md) on every call, so it gets dependencies in `__init__`. A function behavior gets dependencies as parameters after `next`:

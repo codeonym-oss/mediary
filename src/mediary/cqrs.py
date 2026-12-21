@@ -257,7 +257,7 @@ def _behavior_doc(kind: str) -> str:
     label = kind.replace("_", " ")
     return f"""Mark a behavior that wraps only {_plural(label)}: ``@behavior(kinds={{"{kind}"}})``.
 
-It takes the same ``order`` as ``@behavior``.
+It takes the same ``order`` and ``per_handler`` as ``@behavior``.
 """
 
 

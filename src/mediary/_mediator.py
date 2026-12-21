@@ -65,12 +65,14 @@ class BehaviorRegistration:
     its place in the pipeline and the kinds of message it wraps (None for all), from ``use`` or
     ``@behavior(...)``. ``streams`` is whether it wraps stream requests, which only stream
     behaviors do: a behavior with both shapes, such as ``LoggingBehavior``, is added twice.
+    ``per_handler`` is whether it wraps each handler of a published message, not the publish.
     """
 
     behavior: Any
     order: int = 0
     kinds: frozenset[str] | None = None
     streams: bool = False
+    per_handler: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +85,9 @@ class Registrations:
 
     handlers: tuple[HandlerRegistration, ...] = ()
     behaviors: tuple[BehaviorRegistration, ...] = ()
+
+
+_PublishPipeline = tuple[tuple[BehaviorBinding, ...], tuple[BehaviorBinding, ...]]
 
 
 @dataclass
@@ -119,6 +124,7 @@ class Mediator:
         self._audiences: dict[type, tuple[Binding, ...]] = {}
         self._behaviors: dict[tuple[object, bool], BehaviorBinding] = {}
         self._pipelines: dict[type, tuple[BehaviorBinding, ...]] = {}
+        self._publish_pipelines: dict[type, _PublishPipeline] = {}
 
     @property
     def resolver(self) -> Resolver:
@@ -190,26 +196,30 @@ class Mediator:
         *,
         order: int | None = None,
         kinds: Iterable[str] | None = None,
+        per_handler: bool | None = None,
     ) -> None:
         """Add a behavior that isn't found by ``scan``, such as one from a library.
 
         ``behavior`` is a behavior class (resolved for every call), a configured instance (used
-        as it is, e.g. ``RetryBehavior(max_retries=5)``) or an async function. ``order`` and
-        ``kinds`` override those given to its ``@behavior(...)``, if any (see ``@behavior`` for what
-        they mean). Adding a behavior that is already present changes nothing; two instances are
-        two behaviors, even if they are equal.
+        as it is, e.g. ``RetryBehavior(max_retries=5)``) or an async function. ``order``,
+        ``kinds`` and ``per_handler`` override those given to its ``@behavior(...)``, if any (see
+        ``@behavior`` for what they mean). Adding a behavior that is already present changes
+        nothing; two instances are two behaviors, even if they are equal.
 
         Example:
             .. code-block:: python
 
                 mediator.use(RetryBehavior(retry_on=(ConnectionError,)), kinds={"request"})
+                mediator.use(TimeoutBehavior(5), kinds={"notification"}, per_handler=True)
 
         Raises:
             InvalidBehavior: ``behavior`` has the wrong shape (see ``@behavior``), or ``kinds``
                 names a kind that isn't defined.
 
         """
-        self._add_behaviors(bind_behavior(behavior, order=order, kinds=kinds))
+        self._add_behaviors(
+            bind_behavior(behavior, order=order, kinds=kinds, per_handler=per_handler)
+        )
 
     def scan(self, *packages: str | ModuleType) -> None:
         """Import ``packages`` and their submodules; register every ``@handler`` and ``@behavior``.
@@ -264,7 +274,10 @@ class Mediator:
                 HandlerRegistration(b.request_type, b.source, _lifetime(b.source), b.subclasses)
                 for b in bindings
             ),
-            tuple(BehaviorRegistration(b.source, b.order, b.kinds, b.streams) for b in behaviors),
+            tuple(
+                BehaviorRegistration(b.source, b.order, b.kinds, b.streams, b.per_handler)
+                for b in behaviors
+            ),
         )
 
     def _stage(self, binding: Binding, staged: _Staged) -> None:
@@ -321,6 +334,7 @@ class Mediator:
         for binding in behaviors:
             self._behaviors.setdefault(binding.key, binding)
         self._pipelines.clear()
+        self._publish_pipelines.clear()
 
     @overload
     async def send(self, request: Returns[_R], /) -> _R: ...
@@ -347,9 +361,11 @@ class Mediator:
     ) -> None:
         """Publish ``notification`` through its behaviors to all of its handlers.
 
+        Behaviors that are ``per_handler`` wrap each handler, and the others the publish as a whole.
+
         The handlers, ordered by fully qualified name, are run by ``strategy``, or else by the
         mediator's publish strategy. Publishing a notification that has no handlers does
-        nothing (its behaviors still run).
+        nothing (the behaviors that wrap it as a whole still run).
 
         Raises:
             NotANotification: ``type(notification)`` isn't decorated with ``@notification``.
@@ -359,15 +375,16 @@ class Mediator:
         notification_type = type(notification)
         if not is_notification(notification_type):
             raise NotANotification(notification_type)
-        calls = [
-            NotificationCall(
-                b.source, notification, partial(b.invoke, notification, self._resolver)
-            )
-            for b in self._audience(notification_type)
-        ]
+        whole, per_handler = self._publish_pipeline(notification_type)
+        calls: list[NotificationCall] = []
+        for b in self._audience(notification_type):
+            call = partial(b.invoke, notification, self._resolver)
+            if per_handler:
+                call = partial(_run, per_handler, notification, call, self._resolver)
+            calls.append(NotificationCall(b.source, notification, call))
         chosen = strategy if strategy is not None else self._strategy
         run = partial(chosen.publish, calls)
-        await self._through_pipeline(notification, run)
+        await _run(whole, notification, run, self._resolver)
 
     def _audience(self, message_type: type) -> tuple[Binding, ...]:
         """Return the handlers of a published ``message_type`` and of its bases, ordered by name."""
@@ -435,19 +452,38 @@ class Mediator:
             )
         return behaviors
 
+    def _publish_pipeline(self, message_type: type) -> _PublishPipeline:
+        """Return the behaviors that wrap a publish as a whole, and those that wrap each handler."""
+        split = self._publish_pipelines.get(message_type)
+        if split is None:
+            behaviors = self._pipeline(message_type)
+            split = self._publish_pipelines[message_type] = (
+                tuple(b for b in behaviors if not b.per_handler),
+                tuple(b for b in behaviors if b.per_handler),
+            )
+        return split
+
     async def _through_pipeline(
         self, message: object, terminal: Callable[[], Awaitable[Any]]
     ) -> Any:
         """Run the behaviors that wrap ``type(message)`` around ``terminal``."""
-        behaviors = self._pipeline(type(message))
-        resolver = self._resolver
+        return await _run(self._pipeline(type(message)), message, terminal, self._resolver)
 
-        async def call(index: int) -> Any:
-            if index == len(behaviors):
-                return await terminal()
-            return await behaviors[index].invoke(message, partial(call, index + 1), resolver)
 
-        return await call(0)
+async def _run(
+    behaviors: tuple[BehaviorBinding, ...],
+    message: object,
+    terminal: Callable[[], Awaitable[Any]],
+    resolver: Resolver,
+) -> Any:
+    """Run ``behaviors``, outermost first, around ``terminal``."""
+
+    async def call(index: int) -> Any:
+        if index == len(behaviors):
+            return await terminal()
+        return await behaviors[index].invoke(message, partial(call, index + 1), resolver)
+
+    return await call(0)
 
 
 def _check_serves_subclasses(binding: Binding, kind: Kind | None) -> None:
